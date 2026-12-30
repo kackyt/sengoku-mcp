@@ -255,7 +255,7 @@ impl McpHandlers {
     }
 
     /// 操作対象となる大名を選択します
-    #[tool(description = "操作対象となる大名を選択します")]
+    #[tool(description = "大名を選択しゲームを初期化します。再開時には呼ばないでください。")]
     pub async fn select_daimyo(
         &self,
         Parameters(SelectDaimyoParams {
@@ -295,7 +295,9 @@ impl McpHandlers {
     }
 
     /// 現在の自分の状況（領地、資源、手番）を取得します
-    #[tool(description = "現在の自分の状況（領地、資源、手番）を取得します")]
+    #[tool(
+        description = "領国数・手番・資源・侵攻を確認。自国の内政手番には隣接国IDと徴兵上限も表示。手番消費なし。"
+    )]
     pub async fn get_my_status(
         &self,
         Parameters(SessionParams { session_id }): Parameters<SessionParams>,
@@ -309,8 +311,14 @@ impl McpHandlers {
             .to_str_err()?;
 
         let mut result = format!("=== 第 {} ターン ===\n", status.current_turn);
-        result.push_str(&format!("現在の手番: {}\n\n", status.current_daimyo_name));
-        result.push_str("あなたの領地:\n");
+        result.push_str(&format!("現在の手番: {}\n", status.current_daimyo_name));
+        // 同じ大名の領国が続く場合も、操作できる国を一意に示す。
+        if let Some(id) = status.current_kuni_id {
+            result.push_str(&format!("手番国ID: {}\n", id.0));
+        } else {
+            result.push_str("手番国ID: なし\n");
+        }
+        result.push_str(&format!("領国数: {}\nあなたの領地:\n", status.kunis.len()));
 
         for k in &status.kunis {
             result.push_str(&format!(
@@ -327,6 +335,48 @@ impl McpHandlers {
             ));
         }
 
+        // 自国の内政手番だけ、公開済みの接続情報と資源上の制約を一か所にまとめる。
+        // 敵兵数など、偵察で手番を消費して得る値は含めない。
+        if status.phase == engine::domain::model::game_state::GamePhase::Domestic {
+            if let Some(k) = status
+                .kunis
+                .iter()
+                .find(|k| Some(k.id) == status.current_kuni_id)
+            {
+                let is_ally = |id: &KuniId| status.kunis.iter().any(|own| own.id == *id);
+                let (allies, enemies): (Vec<_>, Vec<_>) = ctx
+                    .kuni_query_usecase
+                    .get_neighbor_ids(&k.id)
+                    .into_iter()
+                    .partition(is_ally);
+                let ids =
+                    |countries: &[KuniId]| countries.iter().map(|id| id.0).collect::<Vec<_>>();
+                let fronts: Vec<_> = allies
+                    .iter()
+                    .copied()
+                    .filter(|id| {
+                        ctx.kuni_query_usecase
+                            .get_neighbor_ids(id)
+                            .iter()
+                            .any(|other| !is_ally(other))
+                    })
+                    .collect();
+                result.push_str(&format!(
+                    "隣接敵国数={} 敵ID={:?} 味方ID={:?} うち敵に接する味方ID={:?}\n",
+                    enemies.len(),
+                    ids(&enemies),
+                    ids(&allies),
+                    ids(&fronts)
+                ));
+                result.push_str(&format!(
+                    "今回の操作国ID={} 米={} 忠誠={} 金={} 兵={} 徴兵上限={}（金・人口のみ。徴兵で忠誠が人数の半分低下）\n",
+                    k.id.0, k.kome, k.tyu, k.kin, k.hei, k.recruitment_limit
+                ));
+            } else {
+                result.push_str("自国の手番待ち: progress_turn\n");
+            }
+        }
+
         if !status.defense_alerts.is_empty() {
             result.push_str("\n⚠️ 【緊急：侵攻検知】 ⚠️\n");
             for alert in status.defense_alerts {
@@ -334,9 +384,11 @@ impl McpHandlers {
                     "「{}」が「{}」に攻め込んでいます！\n",
                     alert.attacker_kuni_name, alert.defender_kuni_name
                 ));
-                result.push_str(&format!("敵軍勢: 兵数 {}\n", alert.enemy_hei.value()));
+                result.push_str(&format!(
+                    "敵軍勢: 兵数 {}\n防衛専用: battle_execute_defense_turn(defender_kuni_id={}, tactic=1〜4) 退却不可\n",
+                    alert.enemy_hei, alert.defender_kuni_id.0
+                ));
             }
-            result.push_str("直ちに battle_execute_defense_turn で防衛戦術を指示してください。\n");
         }
 
         Ok(result)
@@ -362,8 +414,9 @@ impl McpHandlers {
         let mut result = String::from("他国の情報一覧:\n");
         for c in info.countries {
             result.push_str(&format!(
-                "- {} (領主: {}): 金={}, 米={}, 兵={}, 人口={}, 石高={}, 町={}, 忠誠={}\n",
+                "- {} (ID: {}, 領主: {}): 金={}, 米={}, 兵={}, 人口={}, 石高={}, 町={}, 忠誠={}\n",
                 c.kuni_name,
+                c.kuni_id,
                 c.daimyo_name,
                 c.kin.value(),
                 c.kome.value(),

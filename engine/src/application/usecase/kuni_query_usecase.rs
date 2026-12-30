@@ -276,6 +276,7 @@ impl KuniQueryUseCase {
                             .get(&battle.attacker.kuni_id)
                             .cloned()
                             .unwrap_or_else(|| "不明".to_string()),
+                        defender_kuni_id: battle.defender.kuni_id,
                         defender_kuni_name: kuni_names
                             .get(&battle.defender.kuni_id)
                             .cloned()
@@ -299,6 +300,7 @@ impl KuniQueryUseCase {
                     kokudaka: k.stats.kokudaka.to_display(),
                     machi: k.stats.machi.to_display(),
                     tyu: k.stats.tyu.value(),
+                    recruitment_limit: k.resource.recruitment_limit().to_display(),
                 },
             )
             .collect();
@@ -306,6 +308,8 @@ impl KuniQueryUseCase {
         Ok(
             crate::application::dto::player_status_dto::PlayerStatusDTO {
                 current_turn,
+                phase: state.phase(),
+                current_kuni_id: state.current_kuni_id(),
                 current_daimyo_name,
                 kunis: kuni_dtos,
                 defense_alerts,
