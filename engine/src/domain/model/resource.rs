@@ -25,6 +25,12 @@ impl Resource {
         }
     }
 
+    /// 徴兵は一人につき金0.5、人口は既存兵に加えて新兵の2倍が必要。
+    /// 忠誠の低下をどこまで許容するかはプレイヤーが判断する。
+    pub fn recruitment_limit(&self) -> Amount {
+        (self.kin + self.kin).min((self.jinko - self.hei).mul_percent(50))
+    }
+
     /// 指定された資源を消費可能かチェックします
     pub fn can_consume(&self, kin: Amount, hei: Amount, kome: Amount, jinko: Amount) -> bool {
         self.kin >= kin
@@ -65,6 +71,15 @@ impl Resource {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recruitment_limit_uses_internal_precision() {
+        // 金10.5で21人。人口差41.99なら20人。兵が人口を超えても負にならない。
+        for (gold, population, expected) in [(1050, 6000, 21), (3000, 5199, 20), (3000, 900, 0)] {
+            let resources = Resource::new(gold, 1000, 0, population);
+            assert_eq!(resources.recruitment_limit().to_display().value(), expected);
+        }
+    }
 
     #[test]
     fn test_can_consume_jinko_zero() {
